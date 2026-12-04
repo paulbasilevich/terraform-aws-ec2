@@ -43,7 +43,7 @@ case $mode in
 esac
 
 
-for x in bucket key region dynamodb_table
+for x in bucket key region
 do
 	eval $( echo "$x=$( sed -E -n "\~^[[:space:]]*$x[[:space:]]+=[[:space:]]+\"[^\"]+\"~p" "$infra_source" \
 		| cut -d\" -f2 )" )
@@ -70,20 +70,6 @@ case "$mode" in
              printf "Created %s %s\tSize: %s\t\tKey: %s\n" $( aws s3 ls "s3://$bucket" \
                  | awk '{print $1, $2, $3, $4}' ) > /dev/null
 
-             # Initialize dynamodb table vvvvv
-             aws dynamodb create-table \
-                --table-name "$dynamodb_table" \
-                --attribute-definitions AttributeName="$key_name",AttributeType=S \
-                --key-schema AttributeName="$key_name",KeyType=HASH \
-                --provisioned-throughput ReadCapacityUnits=$capacity_units,WriteCapacityUnits=$capacity_units \
-                --region "$region" \
-                > /dev/null
-             aws dynamodb wait table-exists --table-name "$dynamodb_table" --region "$region"
-             # vvv Reinstate output for details: => "... # > /dev/null  vvv
-             printf "Dynamodb table: %s\tKey: %s\n" \
-                 $( aws dynamodb describe-table --table-name "$dynamodb_table" --region "$region" \
-                 | jq -r '.Table|[.TableName, .KeySchema[].AttributeName] | @tsv' ) > /dev/null
-
              # Skip "terraform init" if this script is called from init.sh
              # Otherwise, run "terraform init" assuming toggle belween local and remote state
              if [[ "$called_from" != "init.sh" ]]; then
@@ -109,14 +95,6 @@ case "$mode" in
                  terraform workspace select default
                  terraform workspace new "$prev_workspace"
              fi
-
-             # Delete dynamodb table vvvvv
-             echo "Cleaning up the remote state infrastructure..."
-             aws dynamodb delete-table --table-name "$dynamodb_table" --region "$region" > /dev/null 2>&1
-             aws dynamodb wait table-not-exists --table-name "$dynamodb_table" --region "$region"
-             # vvv Reinstate output for details: => "... # > /dev/null  vvv
-             aws dynamodb list-tables --region "$region" \
-                | jq -r '.TableNames' | sed -e "s~^\[\]$~No tables found.~" > /dev/null
 
              # Delete s3 bucket vvvvv
              aws s3 rm "s3://$bucket" --recursive > /dev/null 2>&1
@@ -160,29 +138,6 @@ case "$mode" in
                    fi
                    ;;
          esac
-
-		 # Show specs of the lock on the state file vvvvv
-		 dbkey="$bucket/$show_key"
-		 dbkeymd5="${dbkey}-md5"
-
-		 tempf_qry=$( mktemp )
-		 cat > "$tempf_qry" << QRY
-#!/usr/bin/env bash
-read id who created path <<< \$( aws dynamodb scan --table-name "$dynamodb_table" --region "$region" \\
-	| jq -r '.Items[]|select(.LockID.S == "$dbkey")|.Info.S' \\
-	| jq -r '[.ID, .Who, .Created, .Path] | @tsv' )
-if [[ -n "\$id" ]]; then
-	ltime="\$( ./a2l__aws_to_local_time.sh "\$created" )"
-	echo "\$ltime - \$who - \$path - \$id"
-else
-	aws dynamodb scan --table-name "$dynamodb_table" --region "$region" \\
-	| jq -r '[.Items[]|select(.LockID.S == "$dbkeymd5")|.Digest.S, "$dbkeymd5"] | @tsv' \\
-	| awk '{print \$2 ":\t" \$1}'
-fi
-QRY
-		 chmod +x "$tempf_qry"
-         # vvv Reinstate output for details: => "... # > /dev/null 2>&1  vvv
-		 "$tempf_qry" > /dev/null 2>&1
 		 ;;
 
       *) echo "Supported: r(emote_state), l(ocal_state), v(iew_state). \"$1\" unsupported."

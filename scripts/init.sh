@@ -4,7 +4,7 @@
 # to the root folder by running:       .terraform/modules/ec2/scripts/init.sh
 #
 # Sets up terraform workspace, the name based on the local hosting directory name
-# Creates and initializes AWS S3/Dynamodb-based remote state infrastructure
+# Creates and initializes AWS S3-based remote state infrastructure
 # Provides API for toggling between remote and local terraform state
 
 # Also propagates the terraform variables and outputs
@@ -75,12 +75,12 @@ terraform {
     bucket         = "${aws_account}-${workspace_name//_/-}-terraform-backend"
     key            = "${aws_account}-${workspace_name}/$state_file_name"
     region         = "us-east-1"
-    dynamodb_table = "${aws_account}-${workspace_name}-terraform-state-locking"
+    use_lockfile = true
   }
 }
 BEND
 
-# Create s3/dynamodb backend infrastructure
+# Create s3-based backend infrastructure
 "$( dirname "$0" )"/terraform_backend.sh "$state_type"
 
 to_update="main.tf"
